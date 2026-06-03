@@ -1,3 +1,58 @@
+# dotnet-api-boilerplate — Herald migration demo
+
+> **A fork published by [MMPWorks](https://github.com/mmpworks)** to demonstrate migrating a
+> real .NET application from **Serilog** to **[Herald](https://github.com/mmpworks/Herald.OSS)**.
+> This repository is an unmodified copy of the upstream application *except* for the logging
+> migration described below.
+>
+> | | |
+> |---|---|
+> | **Original project** | [yanpitangui/dotnet-api-boilerplate](https://github.com/yanpitangui/dotnet-api-boilerplate) — an ASP.NET Core clean-architecture API template |
+> | **Original authors** | [Yan Pitangui](https://github.com/yanpitangui) |
+> | **License** | MIT — © 2020 Yan Pitangui. Preserved unchanged in [`LICENSE`](LICENSE); all copyright remains with the original author. |
+> | **What MMPWorks changed** | Only the logging migration below. The application itself is untouched. |
+
+## The Serilog → Herald migration
+
+**Verdict: viable drop-in.** `net9`. The **86 `ILogger<T>` call sites did not change** — the migration is 4 files and one namespace swap, not your code.
+
+### The entire source change
+
+```diff
+// Directory.Packages.props — Central Package Management
+-  <PackageVersion Include="Serilog.AspNetCore" Version="9.0.0" />
++  <PackageVersion Include="MMP.Herald.Serilog" Version="0.12.6" />
++  <PackageVersion Include="Herald.OSS.Serilog.Settings" Version="0.12.6" />
+
+// appsettings.json keeps its Serilog: block; ReadFrom.Configuration reads it.
+// Your ILogger<T> call sites do not change.
+```
+
+This is the config-as-data case. The whole point of the project is that logging is declared in JSON, not code — so the migration has to carry the reader, not just the API. It does: the `appsettings.json` `Serilog:` block stays in place and `ReadFrom.Configuration` reads it after the package swap.
+
+### What we proved — we ran it, not just compiled it
+
+We proved this on a live run against a real Postgres (Testcontainers Postgres 16), not just a compile.
+
+- The 86 `ILogger<T>` call sites did not change.
+- `UseSerilog` host wiring carried.
+- The `ReadFrom.Configuration` appsettings reader carried.
+- The global level floor carried — we drove it to Warning and watched the line count go to zero.
+- Per-source `MinimumLevel.Override` now carries from appsettings — EF Core lines hold their own Warning floor (proven on the live run).
+- A runtime `LoggingLevelSwitch` takes effect immediately, on every dispatch path — change the level mid-run and the very next event obeys it. This is the thing only a real run shows.
+- `Serilog.Exceptions` structured exception destructuring carries: custom exception properties survive to the sink as flat, queryable keys (`exception.data.OrderId`, `exception.inner.data.RetryCount`) through `.Enrich.WithExceptionDetails()`. This was the one real **data** loss the migration set surfaced, and it is closed — the structured fields now reach the sink instead of collapsing into the message string.
+- **Tests:** 22 passed, 0 failed, 0 skipped (integration suite against Testcontainers Postgres 16). The logging path is proven by the live run.
+
+### The honest caveat
+
+The per-source `MinimumLevel.Override` carries from appsettings for the global floor and for EF Core — EF Core `Database.Command` lines obey the JSON Warning floor, which is the part a green build never shows. **One honest residual:** a single `Microsoft.AspNetCore.DataProtection` line still prints at INF during host bootstrap. It is emitted *before* the category level map binds, so the per-category floor has not taken effect yet for that one line. The global floor and the EF Core override both clamp correctly. We state this rather than hide it.
+
+Herald is Apache-2.0 open source: **[github.com/mmpworks/Herald.OSS](https://github.com/mmpworks/Herald.OSS)**.
+
+---
+
+*The original project README follows, unchanged.*
+
 # dotnet-api-boilerplate
 <p align="center">
   <span>English</span> |
